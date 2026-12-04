@@ -11,6 +11,7 @@ import type MessageReplyOptions from '../models/messageReplyOptions.js';
 import type PreviewRequestOptions from '../models/previewRequestOptions.js';
 import type { HttpResponse } from '../request.js';
 import type MailosaurClient from '../mailosaur.js';
+import pollDelay from '../pollDelay.js';
 
 /**
  * Operations for finding, retrieving, creating, forwarding, replying to, and deleting the
@@ -263,16 +264,10 @@ class Messages {
               options.timeout &&
               !(body as Record<string, unknown[]>).items.length
             ) {
-              const delayPattern = (
-                (response?.headers?.['x-ms-delay'] as string) || '1000'
-              )
-                .split(',')
-                .map((x: string) => parseInt(x, 10));
-
-              const delay =
-                pollCount >= delayPattern.length
-                  ? delayPattern[delayPattern.length - 1]
-                  : delayPattern[pollCount];
+              const delay = pollDelay(
+                response.headers?.['x-ms-delay'],
+                pollCount
+              );
 
               pollCount += 1;
 

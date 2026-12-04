@@ -1,6 +1,7 @@
 import type Request from '../request.js';
 import type { HttpResponse } from '../request.js';
 import MailosaurError from '../models/mailosaurError.js';
+import pollDelay from '../pollDelay.js';
 
 // Interface to avoid circular dependency issues
 interface IMailosaurClient {
@@ -94,16 +95,10 @@ class Files {
               );
             }
 
-            const delayPattern = (
-              (response?.headers?.['x-ms-delay'] as string) || '1000'
-            )
-              .split(',')
-              .map((x: string) => parseInt(x, 10));
-
-            const delay =
-              pollCount >= delayPattern.length
-                ? delayPattern[delayPattern.length - 1]
-                : delayPattern[pollCount];
+            const delay = pollDelay(
+              response?.headers?.['x-ms-delay'],
+              pollCount
+            );
 
             pollCount += 1;
 
