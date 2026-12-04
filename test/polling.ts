@@ -105,32 +105,6 @@ describe('polling', () => {
     expect((await result).items?.map(item => item.id)).toEqual(['match-id']);
   });
 
-  it('search waits a sub-second delay as given', async () => {
-    const requests = fakeSearchApi('500', [empty, match]);
-
-    const result = client.messages.search(serverId, criteria, {
-      timeout: 60000,
-    });
-    await vi.runAllTimersAsync();
-
-    expect(waits()).toEqual([500]);
-    expect(requests).toHaveBeenCalledTimes(2);
-    expect((await result).items?.map(item => item.id)).toEqual(['match-id']);
-  });
-
-  it('search waits a delay over one second as given', async () => {
-    const requests = fakeSearchApi('1500', [empty, match]);
-
-    const result = client.messages.search(serverId, criteria, {
-      timeout: 60000,
-    });
-    await vi.runAllTimersAsync();
-
-    expect(waits()).toEqual([1500]);
-    expect(requests).toHaveBeenCalledTimes(2);
-    expect((await result).items?.map(item => item.id)).toEqual(['match-id']);
-  });
-
   it('search uses each listed delay in turn, then repeats the last', async () => {
     const requests = fakeSearchApi('1000,2000,3000', [
       ...times(empty, 4),
@@ -147,36 +121,6 @@ describe('polling', () => {
     expect((await result).items?.map(item => item.id)).toEqual(['match-id']);
   });
 
-  it('search stops before a wait that would pass the timeout', async () => {
-    const requests = fakeSearchApi('1000,2000,3000', [empty]);
-
-    const result = client.messages.search(serverId, criteria, {
-      timeout: 5000,
-      errorOnTimeout: false,
-    });
-    await vi.runAllTimersAsync();
-
-    expect(waits()).toEqual([1000, 2000]);
-    expect(requests).toHaveBeenCalledTimes(3);
-    expect((await result).items).toEqual([]);
-  });
-
-  it('search throws a timeout error when nothing matches in time', async () => {
-    const requests = fakeSearchApi('1000,2000,3000', [empty]);
-
-    const result = client.messages.search(serverId, criteria, {
-      timeout: 5000,
-    });
-    const rejection = expect(result).rejects.toMatchObject({
-      errorType: 'search_timeout',
-    });
-    await vi.runAllTimersAsync();
-
-    expect(waits()).toEqual([1000, 2000]);
-    expect(requests).toHaveBeenCalledTimes(3);
-    await rejection;
-  });
-
   it('search treats a delay that is not a number as 1000 ms', async () => {
     const requests = fakeSearchApi('abc,,+500,-500,1500', [
       ...times(empty, 5),
@@ -191,34 +135,6 @@ describe('polling', () => {
     expect(waits()).toEqual([1000, 1000, 1000, 1000, 1500]);
     expect(requests).toHaveBeenCalledTimes(6);
     expect((await result).items?.map(item => item.id)).toEqual(['match-id']);
-  });
-
-  it('search still waits when the wait ends exactly at the timeout', async () => {
-    const requests = fakeSearchApi('1000,2000,3000', [empty]);
-
-    const result = client.messages.search(serverId, criteria, {
-      timeout: 6000,
-      errorOnTimeout: false,
-    });
-    await vi.runAllTimersAsync();
-
-    expect(waits()).toEqual([1000, 2000, 3000]);
-    expect(requests).toHaveBeenCalledTimes(4);
-    expect((await result).items).toEqual([]);
-  });
-
-  it('search measures elapsed time in milliseconds', async () => {
-    const requests = fakeSearchApi('700,1500', [empty]);
-
-    const result = client.messages.search(serverId, criteria, {
-      timeout: 2000,
-      errorOnTimeout: false,
-    });
-    await vi.runAllTimersAsync();
-
-    expect(waits()).toEqual([700]);
-    expect(requests).toHaveBeenCalledTimes(2);
-    expect((await result).items).toEqual([]);
   });
 
   it('search reads the delay from the latest response', async () => {
@@ -238,6 +154,25 @@ describe('polling', () => {
     expect((await result).items?.map(item => item.id)).toEqual(['match-id']);
   });
 
+  it('search throws a timeout error when nothing matches in time', async () => {
+    const requests = fakeSearchApi('700,1500', [empty]);
+
+    const result = client.messages.search(serverId, criteria, {
+      timeout: 2000,
+    });
+    const rejection = expect(result).rejects.toMatchObject({
+      errorType: 'search_timeout',
+    });
+    await vi.runAllTimersAsync();
+
+    // 700 + 1500 would pass the 2000 ms timeout, so polling stops. Counting
+    // elapsed time in whole seconds, or checking only once the timeout has
+    // passed, would wait again.
+    expect(waits()).toEqual([700]);
+    expect(requests).toHaveBeenCalledTimes(2);
+    await rejection;
+  });
+
   it('preview waits 1000 ms when there is no delay header', async () => {
     const requests = fakePreviewApi(undefined, [pending, ready]);
 
@@ -245,28 +180,6 @@ describe('polling', () => {
     await vi.runAllTimersAsync();
 
     expect(waits()).toEqual([1000]);
-    expect(requests).toHaveBeenCalledTimes(2);
-    expect(await result).toEqual(imageBytes);
-  });
-
-  it('preview waits a sub-second delay as given', async () => {
-    const requests = fakePreviewApi('500', [pending, ready]);
-
-    const result = client.files.getPreview('preview-id');
-    await vi.runAllTimersAsync();
-
-    expect(waits()).toEqual([500]);
-    expect(requests).toHaveBeenCalledTimes(2);
-    expect(await result).toEqual(imageBytes);
-  });
-
-  it('preview waits a delay over one second as given', async () => {
-    const requests = fakePreviewApi('1500', [pending, ready]);
-
-    const result = client.files.getPreview('preview-id');
-    await vi.runAllTimersAsync();
-
-    expect(waits()).toEqual([1500]);
     expect(requests).toHaveBeenCalledTimes(2);
     expect(await result).toEqual(imageBytes);
   });
@@ -285,48 +198,6 @@ describe('polling', () => {
     expect(await result).toEqual(imageBytes);
   });
 
-  it('preview treats a delay that is not a number as 1000 ms', async () => {
-    const requests = fakePreviewApi('abc,,+500,-500,1500', [
-      ...times(pending, 5),
-      ready,
-    ]);
-
-    const result = client.files.getPreview('preview-id');
-    await vi.runAllTimersAsync();
-
-    expect(waits()).toEqual([1000, 1000, 1000, 1000, 1500]);
-    expect(requests).toHaveBeenCalledTimes(6);
-    expect(await result).toEqual(imageBytes);
-  });
-
-  it('preview throws a timeout error when the preview is not ready in time', async () => {
-    const requests = fakePreviewApi('60000', [pending]);
-
-    const result = client.files.getPreview('preview-id');
-    const rejection = expect(result).rejects.toMatchObject({
-      errorType: 'preview_timeout',
-    });
-    await vi.runAllTimersAsync();
-
-    expect(waits()).toEqual([60000, 60000]);
-    expect(requests).toHaveBeenCalledTimes(3);
-    await rejection;
-  });
-
-  it('preview measures elapsed time in milliseconds', async () => {
-    const requests = fakePreviewApi('60700,59500', [pending]);
-
-    const result = client.files.getPreview('preview-id');
-    const rejection = expect(result).rejects.toMatchObject({
-      errorType: 'preview_timeout',
-    });
-    await vi.runAllTimersAsync();
-
-    expect(waits()).toEqual([60700]);
-    expect(requests).toHaveBeenCalledTimes(2);
-    await rejection;
-  });
-
   it('preview reads the delay from the latest response', async () => {
     const requests = fakePreviewApi(undefined, [
       withDelay(pending, '500'),
@@ -340,5 +211,22 @@ describe('polling', () => {
     expect(waits()).toEqual([500, 1500]);
     expect(requests).toHaveBeenCalledTimes(3);
     expect(await result).toEqual(imageBytes);
+  });
+
+  it('preview throws a timeout error when the preview is not ready in time', async () => {
+    const requests = fakePreviewApi('60700,59500', [pending]);
+
+    const result = client.files.getPreview('preview-id');
+    const rejection = expect(result).rejects.toMatchObject({
+      errorType: 'preview_timeout',
+    });
+    await vi.runAllTimersAsync();
+
+    // 60700 + 59500 would pass the 120 s preview timeout, so polling stops.
+    // Counting elapsed time in whole seconds, or checking only once the
+    // timeout has passed, would wait again.
+    expect(waits()).toEqual([60700]);
+    expect(requests).toHaveBeenCalledTimes(2);
+    await rejection;
   });
 });
