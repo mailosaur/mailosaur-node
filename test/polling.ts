@@ -5,6 +5,7 @@ import type { HttpResponse } from '../src/request';
 interface ScriptedResponse {
   statusCode: number;
   body: unknown;
+  delayHeader?: string;
 }
 
 type Callback = (
@@ -13,6 +14,7 @@ type Callback = (
   body?: unknown
 ) => void;
 
+const maxRequests = 20;
 const serverId = 'abcd1234';
 const criteria = { sentTo: 'someone@abcd1234.mailosaur.net' };
 const imageBytes = Buffer.from([0x89, 0x50, 0x4e, 0x47]);
@@ -28,19 +30,33 @@ const ready: ScriptedResponse = { statusCode: 200, body: imageBytes };
 const times = (response: ScriptedResponse, count: number) =>
   new Array<ScriptedResponse>(count).fill(response);
 
+const withDelay = (
+  response: ScriptedResponse,
+  delayHeader: string
+): ScriptedResponse => ({ ...response, delayHeader });
+
 const scripted = (
   delayHeader: string | undefined,
   responses: ScriptedResponse[]
 ) => {
-  const headers =
-    delayHeader === undefined ? {} : { 'x-ms-delay': delayHeader };
   let sent = 0;
 
   return (_path: string, _options: unknown, callback?: Callback) => {
-    const { statusCode, body } =
-      responses[Math.min(sent, responses.length - 1)];
     sent += 1;
-    callback?.(null, { statusCode, headers, body }, body);
+    if (sent > maxRequests) {
+      throw new Error(
+        `Polling sent more than ${maxRequests} requests without stopping`
+      );
+    }
+
+    const response = responses[Math.min(sent - 1, responses.length - 1)];
+    const header = response.delayHeader ?? delayHeader;
+    const headers = header === undefined ? {} : { 'x-ms-delay': header };
+    callback?.(
+      null,
+      { statusCode: response.statusCode, headers, body: response.body },
+      response.body
+    );
   };
 };
 
@@ -162,15 +178,18 @@ describe('polling', () => {
   });
 
   it('search treats a delay that is not a number as 1000 ms', async () => {
-    const requests = fakeSearchApi('abc,,1500', [...times(empty, 3), match]);
+    const requests = fakeSearchApi('abc,,+500,-500,1500', [
+      ...times(empty, 5),
+      match,
+    ]);
 
     const result = client.messages.search(serverId, criteria, {
       timeout: 60000,
     });
     await vi.runAllTimersAsync();
 
-    expect(waits()).toEqual([1000, 1000, 1500]);
-    expect(requests).toHaveBeenCalledTimes(4);
+    expect(waits()).toEqual([1000, 1000, 1000, 1000, 1500]);
+    expect(requests).toHaveBeenCalledTimes(6);
     expect((await result).items?.map(item => item.id)).toEqual(['match-id']);
   });
 
@@ -186,6 +205,37 @@ describe('polling', () => {
     expect(waits()).toEqual([1000, 2000, 3000]);
     expect(requests).toHaveBeenCalledTimes(4);
     expect((await result).items).toEqual([]);
+  });
+
+  it('search measures elapsed time in milliseconds', async () => {
+    const requests = fakeSearchApi('700,1500', [empty]);
+
+    const result = client.messages.search(serverId, criteria, {
+      timeout: 2000,
+      errorOnTimeout: false,
+    });
+    await vi.runAllTimersAsync();
+
+    expect(waits()).toEqual([700]);
+    expect(requests).toHaveBeenCalledTimes(2);
+    expect((await result).items).toEqual([]);
+  });
+
+  it('search reads the delay from the latest response', async () => {
+    const requests = fakeSearchApi(undefined, [
+      withDelay(empty, '500'),
+      withDelay(empty, '1500'),
+      match,
+    ]);
+
+    const result = client.messages.search(serverId, criteria, {
+      timeout: 60000,
+    });
+    await vi.runAllTimersAsync();
+
+    expect(waits()).toEqual([500, 1500]);
+    expect(requests).toHaveBeenCalledTimes(3);
+    expect((await result).items?.map(item => item.id)).toEqual(['match-id']);
   });
 
   it('preview waits 1000 ms when there is no delay header', async () => {
@@ -236,13 +286,16 @@ describe('polling', () => {
   });
 
   it('preview treats a delay that is not a number as 1000 ms', async () => {
-    const requests = fakePreviewApi('abc,,1500', [...times(pending, 3), ready]);
+    const requests = fakePreviewApi('abc,,+500,-500,1500', [
+      ...times(pending, 5),
+      ready,
+    ]);
 
     const result = client.files.getPreview('preview-id');
     await vi.runAllTimersAsync();
 
-    expect(waits()).toEqual([1000, 1000, 1500]);
-    expect(requests).toHaveBeenCalledTimes(4);
+    expect(waits()).toEqual([1000, 1000, 1000, 1000, 1500]);
+    expect(requests).toHaveBeenCalledTimes(6);
     expect(await result).toEqual(imageBytes);
   });
 
@@ -258,5 +311,34 @@ describe('polling', () => {
     expect(waits()).toEqual([60000, 60000]);
     expect(requests).toHaveBeenCalledTimes(3);
     await rejection;
+  });
+
+  it('preview measures elapsed time in milliseconds', async () => {
+    const requests = fakePreviewApi('60700,59500', [pending]);
+
+    const result = client.files.getPreview('preview-id');
+    const rejection = expect(result).rejects.toMatchObject({
+      errorType: 'preview_timeout',
+    });
+    await vi.runAllTimersAsync();
+
+    expect(waits()).toEqual([60700]);
+    expect(requests).toHaveBeenCalledTimes(2);
+    await rejection;
+  });
+
+  it('preview reads the delay from the latest response', async () => {
+    const requests = fakePreviewApi(undefined, [
+      withDelay(pending, '500'),
+      withDelay(pending, '1500'),
+      ready,
+    ]);
+
+    const result = client.files.getPreview('preview-id');
+    await vi.runAllTimersAsync();
+
+    expect(waits()).toEqual([500, 1500]);
+    expect(requests).toHaveBeenCalledTimes(3);
+    expect(await result).toEqual(imageBytes);
   });
 });
