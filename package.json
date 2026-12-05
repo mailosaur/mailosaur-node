@@ -16,7 +16,7 @@
   "license": "MIT",
   "repository": {
     "type": "git",
-    "url": "git://github.com/mailosaur/mailosaur-node.git"
+    "url": "git+https://github.com/mailosaur/mailosaur-node.git"
   },
   "bugs": "https://github.com/mailosaur/mailosaur-node/issues",
   "engines": {
