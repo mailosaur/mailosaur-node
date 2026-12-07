@@ -21,7 +21,7 @@ describe('error handling', () => {
   it('Not Found', async () => {
     const client = new MailosaurClient(apiKey as string, baseUrl);
     try {
-      await client.servers.get('not_found');
+      await client.servers.get('notfound');
       assert.fail('Should have thrown');
     } catch (err: unknown) {
       assert.equal(
